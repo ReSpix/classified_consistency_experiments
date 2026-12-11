@@ -22,7 +22,7 @@ def classify_image(image_path, plot=True):
 
     texts = [
         "A photo of a car exterior showing whole car body",
-        "A photo of a car exterior showing cropped car body",
+        # "A photo of a car exterior showing cropped car body",
         "A photo of a car interior",
         "A photo of a car engine",
         "A document containing text",
