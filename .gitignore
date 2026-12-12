@@ -8,6 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+.venv-web/
+.venv-worker/
 
 # Data and weights
 weights/

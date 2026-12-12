@@ -1,10 +1,15 @@
 .git
 .venv
+.venv-*/
 __pycache__
 *.py[cod]
 *.ipynb
 data
 weights
 output
-visual
 .local
+.env
+!visual/
+!visual/car_unwrap/
+!visual/car_unwrap/base/
+!visual/car_unwrap/base/**

@@ -13,7 +13,7 @@ from PIL import Image
 from prefect import flow, task
 from ultralytics import YOLO
 
-from src.storage import s3_client
+from app.common.storage import s3_client
 
 
 FRONT_KEYWORDS = {
@@ -94,7 +94,7 @@ def list_exterior_images(
 
 @task
 def filter_exterior_images(images: list[Path]) -> list[Path]:
-    from src.photo_type import classify_image
+    from app.ml.photo_type import classify_image
 
     exterior_images: list[Path] = []
     for image_path in images:
@@ -188,7 +188,7 @@ def save_detection_report(
     output_dir.mkdir(parents=True, exist_ok=True)
     coverage_base_dir = (
         coverage_base_dir
-        or Path(__file__).resolve().parents[1] / "visual" / "car_unwrap" / "base"
+        or Path(__file__).resolve().parents[3] / "visual" / "car_unwrap" / "base"
     ).expanduser().resolve()
 
     detections: list[dict[str, Any]] = []
@@ -384,7 +384,7 @@ def uploaded_parts_detector_flow(
     iou: float = 0.8,
     orientation_confidence: float = 0.4,
 ) -> dict[str, Any]:
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[3]
     detector_path = Path(model_path)
     if not detector_path.is_absolute():
         detector_path = project_root / detector_path
@@ -430,7 +430,7 @@ def parts_detector_flow(
     iou: float = 0.8,
     orientation_confidence: float = 0.4,
 ) -> dict[str, str]:
-    project_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[3]
 
     base_path_value = Path(base_path)
     if not base_path_value.is_absolute():

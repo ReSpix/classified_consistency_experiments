@@ -21,7 +21,7 @@ from prefect.client.orchestration import get_client
 from prefect.deployments import run_deployment
 from starlette.requests import Request
 
-from src.storage import s3_client
+from app.common.storage import s3_client
 
 logger = logging.getLogger(__name__)
 WEB_ROOT = Path(__file__).resolve().parent

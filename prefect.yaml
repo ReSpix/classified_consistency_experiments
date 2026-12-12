@@ -1,0 +1,15 @@
+name: classified-consistency
+prefect-version: 3.9.8
+
+build: null
+push: null
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: /app
+
+deployments:
+  - name: uploaded-parts-detector
+    entrypoint: src/app/ml/parts_detector_flow.py:uploaded_parts_detector_flow
+    work_pool:
+      name: parts-detector
+      work_queue_name: default
