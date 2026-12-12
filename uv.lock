@@ -547,20 +547,20 @@ source = { editable = "." }
 [package.dev-dependencies]
 ml = [
     { name = "albumentations" },
+    { name = "boto3" },
     { name = "huggingface-hub" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "onnxruntime" },
-    { name = "opencv-python" },
-    { name = "pillow" },
+    { name = "opencv-python-headless" },
+    { name = "prefect" },
     { name = "timm" },
-    { name = "torch" },
-    { name = "torchvision" },
     { name = "transformers" },
     { name = "ultralytics" },
 ]
 notebook = [
     { name = "albumentations" },
+    { name = "boto3" },
     { name = "h5py" },
     { name = "huggingface-hub" },
     { name = "ipykernel" },
@@ -568,9 +568,9 @@ notebook = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "onnxruntime" },
-    { name = "opencv-python" },
+    { name = "opencv-python-headless" },
     { name = "pandas" },
-    { name = "pillow" },
+    { name = "prefect" },
     { name = "pyyaml" },
     { name = "scikit-learn" },
     { name = "timm" },
@@ -579,6 +579,10 @@ notebook = [
     { name = "tqdm" },
     { name = "transformers" },
     { name = "ultralytics" },
+]
+shared = [
+    { name = "boto3" },
+    { name = "prefect" },
 ]
 web = [
     { name = "beautifulsoup4" },
@@ -590,42 +594,26 @@ web = [
     { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-worker = [
-    { name = "albumentations" },
-    { name = "boto3" },
-    { name = "huggingface-hub" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
-    { name = "opencv-python" },
-    { name = "pillow" },
-    { name = "prefect" },
-    { name = "timm" },
-    { name = "torch" },
-    { name = "torchvision" },
-    { name = "transformers" },
-    { name = "ultralytics" },
-]
 
 [package.metadata]
 
 [package.metadata.requires-dev]
 ml = [
     { name = "albumentations", specifier = ">=2.0.8" },
+    { name = "boto3", specifier = ">=1.35.0" },
     { name = "huggingface-hub", specifier = ">=2.4.0" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
-    { name = "opencv-python", specifier = ">=5.0.0.93" },
-    { name = "pillow", specifier = ">=11.0.0" },
+    { name = "opencv-python-headless", specifier = ">=5.0.0.93" },
+    { name = "prefect", specifier = ">=3.4.0,<4" },
     { name = "timm", specifier = ">=1.0.31" },
-    { name = "torch", specifier = ">=2.11.0", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", specifier = ">=0.26.0", index = "https://download.pytorch.org/whl/cu128" },
     { name = "transformers", specifier = ">=5.26.0" },
     { name = "ultralytics", specifier = ">=8.4.212" },
 ]
 notebook = [
     { name = "albumentations", specifier = ">=2.0.8" },
+    { name = "boto3", specifier = ">=1.35.0" },
     { name = "h5py", specifier = ">=3.16.0" },
     { name = "huggingface-hub", specifier = ">=2.4.0" },
     { name = "ipykernel", specifier = ">=7.4.0" },
@@ -633,9 +621,9 @@ notebook = [
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.4" },
     { name = "onnxruntime", specifier = ">=1.32.0" },
-    { name = "opencv-python", specifier = ">=5.0.0.93" },
+    { name = "opencv-python-headless", specifier = ">=5.0.0.93" },
     { name = "pandas", specifier = ">=3.1.2" },
-    { name = "pillow", specifier = ">=11.0.0" },
+    { name = "prefect", specifier = ">=3.4.0,<4" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
     { name = "timm", specifier = ">=1.0.31" },
@@ -644,6 +632,10 @@ notebook = [
     { name = "tqdm", specifier = ">=4.67.0" },
     { name = "transformers", specifier = ">=5.26.0" },
     { name = "ultralytics", specifier = ">=8.4.212" },
+]
+shared = [
+    { name = "boto3", specifier = ">=1.35.0" },
+    { name = "prefect", specifier = ">=3.4.0,<4" },
 ]
 web = [
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
@@ -654,22 +646,6 @@ web = [
     { name = "prefect", specifier = ">=3.4.0,<4" },
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
-]
-worker = [
-    { name = "albumentations", specifier = ">=2.0.8" },
-    { name = "boto3", specifier = ">=1.35.0" },
-    { name = "huggingface-hub", specifier = ">=2.4.0" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
-    { name = "numpy", specifier = ">=2.5.4" },
-    { name = "onnxruntime", specifier = ">=1.32.0" },
-    { name = "opencv-python", specifier = ">=5.0.0.93" },
-    { name = "pillow", specifier = ">=11.0.0" },
-    { name = "prefect", specifier = ">=3.4.0,<4" },
-    { name = "timm", specifier = ">=1.0.31" },
-    { name = "torch", specifier = ">=2.11.0", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torchvision", specifier = ">=0.26.0", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "transformers", specifier = ">=5.26.0" },
-    { name = "ultralytics", specifier = ">=8.4.212" },
 ]
 
 [[package]]
