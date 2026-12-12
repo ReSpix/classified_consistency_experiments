@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Новая задача — Parts detector</title>
+    <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/app.js?v=2" defer></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <p class="eyebrow">Parts detector</p>
+        <h1>Новая задача</h1>
+        <p class="intro">Загрузите фотографии автомобиля — мы определим детали и их расположение.</p>
+      </header>
+
+      <form id="upload-form" class="upload-card">
+        <label class="file-picker" for="images">
+          <span class="file-picker-title">Выберите фотографии</span>
+          <span class="file-picker-hint">JPG, PNG, WEBP или BMP · до 20 файлов · до 25 МБ каждый</span>
+          <input id="images" name="files" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" multiple required>
+        </label>
+        <ul id="file-list" class="file-list" aria-live="polite"></ul>
+        <button id="submit-button" type="submit">Загрузить и запустить обработку</button>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+      </form>
+
+      <section id="job-panel" class="job-panel" hidden aria-live="polite">
+        <div class="job-heading">
+          <div>
+            <p class="eyebrow">Задача</p>
+            <h2 id="job-status">Ожидание запуска</h2>
+          </div>
+          <span id="job-indicator" class="status-indicator"></span>
+        </div>
+        <p id="job-id" class="job-id"></p>
+        <p id="job-error" class="error" hidden></p>
+        <div id="results" class="results"></div>
+      </section>
+    </main>
+  </body>
+</html>

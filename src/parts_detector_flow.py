@@ -1,5 +1,7 @@
 import argparse
 import json
+import mimetypes
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,7 @@ from PIL import Image
 from prefect import flow, task
 from ultralytics import YOLO
 
-from src.photo_type import classify_image
+from src.storage import s3_client
 
 
 FRONT_KEYWORDS = {
@@ -92,6 +94,8 @@ def list_exterior_images(
 
 @task
 def filter_exterior_images(images: list[Path]) -> list[Path]:
+    from src.photo_type import classify_image
+
     exterior_images: list[Path] = []
     for image_path in images:
         label_id, label = classify_image(str(image_path), plot=False)
@@ -177,15 +181,20 @@ def save_detection_report(
     results: list[Any],
     orientations: list[OrientationResult],
     output_dir: Path,
+    artifact_prefix: str | None = None,
+    coverage_base_dir: Path | None = None,
 ) -> tuple[Path, Path]:
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    coverage_base_dir = (
+        coverage_base_dir
+        or Path(__file__).resolve().parents[1] / "visual" / "car_unwrap" / "base"
+    ).expanduser().resolve()
 
     detections: list[dict[str, Any]] = []
-    for image_path, yolo_result, orientation in zip(
-        images,
-        results,
-        orientations,
+    for index, (image_path, yolo_result, orientation) in enumerate(
+        zip(images, results, orientations),
+        start=1,
     ):
         detected_parts: list[dict[str, Any]] = []
         boxes = yolo_result.boxes
@@ -206,24 +215,22 @@ def save_detection_report(
                     }
                 )
 
-        detections.append(
-            {
-                "image": str(image_path.resolve()),
-                "orientation": asdict(orientation),
-                "detections": detected_parts,
-            }
-        )
-
-        stem = f"{len(detections):03d}_{image_path.stem}"
+        stem = f"{index:03d}_{image_path.stem}"
         annotated_boxes = yolo_result.plot()
         annotated_masks = yolo_result.plot(boxes=False)
-        cv2.imwrite(
-            str(output_dir / f"{stem}_boxes.jpg"),
-            annotated_boxes,
-        )
-        cv2.imwrite(
-            str(output_dir / f"{stem}_masks.jpg"),
-            annotated_masks,
+        boxes_path = output_dir / f"{stem}_boxes.jpg"
+        masks_path = output_dir / f"{stem}_masks.jpg"
+        if not cv2.imwrite(str(boxes_path), annotated_boxes):
+            raise OSError(f"Could not save detection image: {boxes_path}")
+        if not cv2.imwrite(str(masks_path), annotated_masks):
+            raise OSError(f"Could not save mask image: {masks_path}")
+
+        coverage_path = output_dir / f"{stem}_coverage.jpg"
+        _save_coverage_image(
+            yolo_result,
+            orientation,
+            coverage_base_dir,
+            coverage_path,
         )
 
         original = np.array(Image.open(image_path).convert("RGB"))
@@ -238,12 +245,36 @@ def save_detection_report(
             f"front={orientation.front} | right={orientation.right}"
         )
         fig.tight_layout()
-        fig.savefig(output_dir / f"{stem}_report.jpg", dpi=150)
+        report_image_path = output_dir / f"{stem}_report.jpg"
+        fig.savefig(report_image_path, dpi=150)
         plt.close(fig)
 
+        artifacts = {
+            "boxes": f"{artifact_prefix}/{boxes_path.name}"
+            if artifact_prefix
+            else boxes_path.name,
+            "masks": f"{artifact_prefix}/{masks_path.name}"
+            if artifact_prefix
+            else masks_path.name,
+            "report": f"{artifact_prefix}/{report_image_path.name}"
+            if artifact_prefix
+            else report_image_path.name,
+            "coverage": f"{artifact_prefix}/{coverage_path.name}"
+            if artifact_prefix
+            else coverage_path.name,
+        }
+        detections.append(
+            {
+                "image": image_path.name,
+                "orientation": asdict(orientation),
+                "detections": detected_parts,
+                "artifacts": artifacts,
+            }
+        )
+
     report = {
-        "case": str(case_path.resolve()),
-        "exterior_images": [str(image.resolve()) for image in images],
+        "case": case_path.name,
+        "exterior_images": [image.name for image in images],
         "results": detections,
     }
     report_path = output_dir / "report.json"
@@ -252,6 +283,140 @@ def save_detection_report(
         encoding="utf-8",
     )
     return report_path, output_dir
+
+
+def _save_coverage_image(
+    yolo_result: Any,
+    orientation: OrientationResult,
+    base_dir: Path,
+    output_path: Path,
+) -> None:
+    base_path = base_dir / "base.JPEG"
+    base = cv2.imread(str(base_path), cv2.IMREAD_COLOR)
+    if base is None:
+        raise FileNotFoundError(f"Coverage base image not found: {base_path}")
+
+    coverage = base.copy()
+    direction = "right" if orientation.right else "left"
+    class_ids = yolo_result.boxes.cls.cpu().numpy().astype(int)
+    for class_id in class_ids:
+        class_name = str(yolo_result.names[class_id]).capitalize()
+        image_paths = []
+        if orientation.right is not None:
+            image_paths.extend(base_dir.glob(f"{class_name}-{direction}.JPEG"))
+        image_paths.extend(base_dir.glob(f"{class_name}.JPEG"))
+
+        for image_path in image_paths:
+            overlay = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+            if overlay is None:
+                raise OSError(f"Could not load coverage image: {image_path}")
+            if overlay.shape != coverage.shape:
+                raise ValueError(
+                    f"Coverage image size mismatch: {image_path} "
+                    f"has {overlay.shape[:2]}, expected {coverage.shape[:2]}"
+                )
+
+            foreground = ~np.all(overlay > 100, axis=-1)
+            coverage[foreground] = overlay[foreground]
+
+    if not cv2.imwrite(str(output_path), coverage):
+        raise OSError(f"Could not save coverage image: {output_path}")
+
+
+@task
+def download_uploaded_images(
+    bucket: str,
+    input_prefix: str,
+    destination: Path,
+) -> list[Path]:
+    destination.mkdir(parents=True, exist_ok=True)
+    client = s3_client()
+    paginator = client.get_paginator("list_objects_v2")
+    keys = sorted(
+        item["Key"]
+        for page in paginator.paginate(Bucket=bucket, Prefix=input_prefix)
+        for item in page.get("Contents", [])
+        if Path(item["Key"]).suffix.lower()
+        in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    )
+    if not keys:
+        raise ValueError(f"No supported images found under s3://{bucket}/{input_prefix}")
+
+    image_paths: list[Path] = []
+    for index, key in enumerate(keys, start=1):
+        image_path = destination / f"{index:03d}_{Path(key).name}"
+        client.download_file(bucket, key, str(image_path))
+        image_paths.append(image_path)
+    return image_paths
+
+
+@task
+def upload_output_files(
+    bucket: str,
+    output_prefix: str,
+    output_dir: Path,
+) -> list[str]:
+    client = s3_client()
+    object_keys: list[str] = []
+    for path in sorted(output_dir.iterdir()):
+        if not path.is_file():
+            continue
+        key = f"{output_prefix.rstrip('/')}/{path.name}"
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        client.upload_file(
+            str(path),
+            bucket,
+            key,
+            ExtraArgs={"ContentType": content_type},
+        )
+        object_keys.append(key)
+    return object_keys
+
+
+@flow(name="Uploaded parts detector")
+def uploaded_parts_detector_flow(
+    job_id: str,
+    bucket: str,
+    input_prefix: str,
+    output_prefix: str,
+    model_path: str = "weights/part_detector_best.pt",
+    confidence: float = 0.55,
+    iou: float = 0.8,
+    orientation_confidence: float = 0.4,
+) -> dict[str, Any]:
+    project_root = Path(__file__).resolve().parents[1]
+    detector_path = Path(model_path)
+    if not detector_path.is_absolute():
+        detector_path = project_root / detector_path
+
+    with tempfile.TemporaryDirectory(prefix=f"parts-{job_id}-") as temp_dir:
+        work_dir = Path(temp_dir)
+        raw_images = download_uploaded_images(
+            bucket,
+            input_prefix,
+            work_dir / "input",
+        )
+        exterior_images = filter_exterior_images(raw_images)
+        model = load_detector(detector_path)
+        results = predict_parts(model, exterior_images, confidence, iou)
+        orientations = [
+            get_orientation(result, orientation_confidence) for result in results
+        ]
+        report_path, output_dir = save_detection_report(
+            Path(job_id),
+            exterior_images,
+            results,
+            orientations,
+            work_dir / "output",
+            artifact_prefix=output_prefix.rstrip("/"),
+        )
+        object_keys = upload_output_files(bucket, output_prefix, output_dir)
+
+    return {
+        "job_id": job_id,
+        "report_key": f"{output_prefix.rstrip('/')}/{report_path.name}",
+        "output_keys": object_keys,
+    }
 
 
 @flow(name="Parts detector")

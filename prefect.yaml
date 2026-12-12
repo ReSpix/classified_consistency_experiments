@@ -1,0 +1,13 @@
+name: classified-consistency
+prefect-version: 3.9.8
+
+build: null
+push: null
+
+deployments:
+  - name: uploaded-parts-detector
+    entrypoint: src/parts_detector_flow.py:uploaded_parts_detector_flow
+    work_pool:
+      name: parts-detector
+      work_queue_name: default
+      job_variables: {}

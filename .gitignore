@@ -15,3 +15,7 @@ data/
 
 # Prefect pipeline output
 output/
+
+# Local deployment state and credentials
+.local/
+.env
