@@ -1,16 +1,17 @@
 import argparse
 import json
 import mimetypes
+import os
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import bentoml
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
-from prefect import flow, task
 from ultralytics import YOLO
 
 from app.common.storage import s3_client
@@ -46,7 +47,6 @@ class OrientationResult:
     right: bool | None
 
 
-@task
 def load_detector(model_path: Path) -> YOLO:
     model_path = model_path.expanduser().resolve()
     if not model_path.is_file():
@@ -54,7 +54,6 @@ def load_detector(model_path: Path) -> YOLO:
     return YOLO(str(model_path))
 
 
-@task
 def list_exterior_images(
     base_path: Path,
     case_index: int,
@@ -92,7 +91,6 @@ def list_exterior_images(
     return case_path, images
 
 
-@task
 def filter_exterior_images(images: list[Path]) -> list[Path]:
     from app.ml.photo_type import classify_image
 
@@ -106,7 +104,6 @@ def filter_exterior_images(images: list[Path]) -> list[Path]:
     return exterior_images
 
 
-@task
 def predict_parts(
     model: YOLO,
     images: list[Path],
@@ -121,7 +118,6 @@ def predict_parts(
     )
 
 
-@task
 def get_orientation(
     yolo_result: Any,
     confidence_threshold: float = 0.4,
@@ -174,7 +170,6 @@ def get_orientation(
     return result
 
 
-@task
 def save_detection_report(
     case_path: Path,
     images: list[Path],
@@ -323,7 +318,6 @@ def _save_coverage_image(
         raise OSError(f"Could not save coverage image: {output_path}")
 
 
-@task
 def download_uploaded_images(
     bucket: str,
     input_prefix: str,
@@ -350,7 +344,6 @@ def download_uploaded_images(
     return image_paths
 
 
-@task
 def upload_output_files(
     bucket: str,
     output_prefix: str,
@@ -373,8 +366,7 @@ def upload_output_files(
     return object_keys
 
 
-@flow(name="Uploaded parts detector")
-def uploaded_parts_detector_flow(
+def run_uploaded_parts_detector(
     job_id: str,
     bucket: str,
     input_prefix: str,
@@ -383,6 +375,7 @@ def uploaded_parts_detector_flow(
     confidence: float = 0.55,
     iou: float = 0.8,
     orientation_confidence: float = 0.4,
+    detector: YOLO | None = None,
 ) -> dict[str, Any]:
     project_root = Path(__file__).resolve().parents[3]
     detector_path = Path(model_path)
@@ -397,7 +390,7 @@ def uploaded_parts_detector_flow(
             work_dir / "input",
         )
         exterior_images = filter_exterior_images(raw_images)
-        model = load_detector(detector_path)
+        model = detector or load_detector(detector_path)
         results = predict_parts(model, exterior_images, confidence, iou)
         orientations = [
             get_orientation(result, orientation_confidence) for result in results
@@ -419,8 +412,7 @@ def uploaded_parts_detector_flow(
     }
 
 
-@flow(name="Parts detector")
-def parts_detector_flow(
+def run_parts_detector(
     base_path: str = "data/damage_data/damaged_data",
     case_index: int = 0,
     case_name: str | None = None,
@@ -469,8 +461,47 @@ def parts_detector_flow(
     }
 
 
+@bentoml.service(
+    name="parts-detector",
+    resources={"gpu": 1},
+    traffic={"timeout": 600},
+    workers=1,
+)
+class PartsDetectorService:
+    def __init__(self) -> None:
+        project_root = Path(__file__).resolve().parents[3]
+        model_path = Path(os.getenv("PARTS_MODEL_PATH", "weights/part_detector_best.pt"))
+        if not model_path.is_absolute():
+            model_path = project_root / model_path
+        self.detector = load_detector(model_path)
+
+    @bentoml.task(route="/process")
+    def process(
+        self,
+        job_id: str,
+        bucket: str,
+        input_prefix: str,
+        output_prefix: str,
+        model_path: str = "weights/part_detector_best.pt",
+        confidence: float = 0.55,
+        iou: float = 0.8,
+        orientation_confidence: float = 0.4,
+    ) -> dict[str, Any]:
+        return run_uploaded_parts_detector(
+            job_id=job_id,
+            bucket=bucket,
+            input_prefix=input_prefix,
+            output_prefix=output_prefix,
+            model_path=model_path,
+            confidence=confidence,
+            iou=iou,
+            orientation_confidence=orientation_confidence,
+            detector=self.detector,
+        )
+
+
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the parts detector Prefect flow")
+    parser = argparse.ArgumentParser(description="Run the parts detector")
     parser.add_argument("--base-path", default="data/damage_data/damaged_data")
     parser.add_argument("--case-index", type=int, default=0)
     parser.add_argument("--case-name")
@@ -484,7 +515,7 @@ def parse_args() -> argparse.Namespace:
 
 if __name__ == "__main__":
     args = parse_args()
-    result = parts_detector_flow(
+    result = run_parts_detector(
         base_path=args.base_path,
         case_index=args.case_index,
         case_name=args.case_name,

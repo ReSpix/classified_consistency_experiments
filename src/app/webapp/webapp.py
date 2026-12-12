@@ -16,9 +16,8 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from httpx import AsyncClient, HTTPError
 from PIL import Image, UnidentifiedImageError
-from prefect.client.orchestration import get_client
-from prefect.deployments import run_deployment
 from starlette.requests import Request
 
 from app.common.storage import s3_client
@@ -28,10 +27,8 @@ WEB_ROOT = Path(__file__).resolve().parent
 DATABASE_PATH = Path(os.getenv("APP_DATABASE_PATH", ".local/jobs.sqlite3"))
 S3_BUCKET = os.getenv("S3_BUCKET", "parts")
 MODEL_PATH = os.getenv("PARTS_MODEL_PATH", "weights/part_detector_best.pt")
-PREFECT_DEPLOYMENT = os.getenv(
-    "PREFECT_DEPLOYMENT",
-    "Uploaded parts detector/uploaded-parts-detector",
-)
+BENTOML_URL = os.getenv("BENTOML_URL", "http://parts-detector:3000").rstrip("/")
+BENTOML_TIMEOUT = float(os.getenv("BENTOML_TIMEOUT", "600"))
 MAX_FILES = 20
 MAX_FILE_SIZE = 25 * 1024 * 1024
 MAX_TOTAL_SIZE = 100 * 1024 * 1024
@@ -59,13 +56,28 @@ def _initialize_database() -> None:
             """
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
-                flow_run_id TEXT,
+                task_id TEXT,
                 status TEXT NOT NULL,
                 error TEXT,
                 created_at TEXT NOT NULL
             )
             """
         )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        if "task_id" not in columns:
+            connection.execute("ALTER TABLE jobs ADD COLUMN task_id TEXT")
+            if "flow_run_id" in columns:
+                connection.execute(
+                    """
+                    UPDATE jobs
+                    SET status = 'Failed',
+                        error = 'Задача создана до перехода на BentoML и не может быть продолжена.'
+                    WHERE flow_run_id IS NOT NULL
+                    """
+                )
 
 
 def _ensure_s3_bucket() -> None:
@@ -175,22 +187,22 @@ def _update_job(
     job_id: str,
     *,
     status: str,
-    flow_run_id: str | None = None,
+    task_id: str | None = None,
     error: str | None = None,
 ) -> None:
     with _database_connection() as connection:
         connection.execute(
             """
             UPDATE jobs
-            SET status = ?, flow_run_id = COALESCE(?, flow_run_id), error = ?
+            SET status = ?, task_id = COALESCE(?, task_id), error = ?
             WHERE id = ?
             """,
-            (status, flow_run_id, error, job_id),
+            (status, task_id, error, job_id),
         )
 
 
 @app.post("/api/tasks", status_code=202)
-def create_task(files: Annotated[list[UploadFile], File()]):
+async def create_task(files: Annotated[list[UploadFile], File()]):
     uploads = _validated_uploads(files)
     job_id = str(uuid.uuid4())
     input_prefix = f"jobs/{job_id}/input"
@@ -216,31 +228,31 @@ def create_task(files: Annotated[list[UploadFile], File()]):
                 ExtraArgs=extra_args,
             )
 
-        flow_run = run_deployment(
-            name=PREFECT_DEPLOYMENT,
-            parameters={
-                "job_id": job_id,
-                "bucket": S3_BUCKET,
-                "input_prefix": f"{input_prefix}/",
-                "output_prefix": output_prefix,
-                "model_path": MODEL_PATH,
-            },
-            timeout=0,
-            as_subflow=False,
-            idempotency_key=job_id,
-        )
+        async with AsyncClient(timeout=BENTOML_TIMEOUT) as client:
+            response = await client.post(
+                f"{BENTOML_URL}/process/submit",
+                json={
+                    "job_id": job_id,
+                    "bucket": S3_BUCKET,
+                    "input_prefix": f"{input_prefix}/",
+                    "output_prefix": output_prefix,
+                    "model_path": MODEL_PATH,
+                },
+            )
+            response.raise_for_status()
+            task_id = response.json()["task_id"]
     except Exception as exc:
-        logger.exception("Could not upload images or submit Prefect flow for %s", job_id)
+        logger.exception("Could not upload images or submit BentoML task for %s", job_id)
         _update_job(job_id, status="Failed", error="Не удалось отправить задачу на обработку.")
         raise HTTPException(
             status_code=503,
             detail="Не удалось сохранить изображения или запустить обработку.",
         ) from exc
 
-    _update_job(job_id, status="Submitted", flow_run_id=str(flow_run.id))
+    _update_job(job_id, status="Submitted", task_id=task_id)
     return {
         "job_id": job_id,
-        "flow_run_id": str(flow_run.id),
+        "task_id": task_id,
         "status": "Submitted",
     }
 
@@ -253,7 +265,7 @@ def _get_job(job_id: str) -> sqlite3.Row:
 
     with _database_connection() as connection:
         job = connection.execute(
-            "SELECT id, flow_run_id, status, error, created_at FROM jobs WHERE id = ?",
+            "SELECT id, task_id, status, error, created_at FROM jobs WHERE id = ?",
             (parsed_id,),
         ).fetchone()
     if job is None:
@@ -277,7 +289,7 @@ def _load_report(job_id: str) -> dict:
 @app.get("/api/tasks/{job_id}")
 async def get_task_status(job_id: str):
     job = _get_job(job_id)
-    if not job["flow_run_id"]:
+    if not job["task_id"]:
         return {
             "job_id": job["id"],
             "status": job["status"],
@@ -285,19 +297,36 @@ async def get_task_status(job_id: str):
             "created_at": job["created_at"],
         }
 
-    async with get_client() as client:
-        flow_run = await client.read_flow_run(UUID(job["flow_run_id"]))
+    try:
+        async with AsyncClient(timeout=BENTOML_TIMEOUT) as client:
+            response = await client.get(
+                f"{BENTOML_URL}/process/status",
+                params={"task_id": job["task_id"]},
+            )
+            response.raise_for_status()
+            task = response.json()
+    except (HTTPError, KeyError, ValueError) as exc:
+        logger.exception("Could not read BentoML task status for job %s", job_id)
+        raise HTTPException(
+            status_code=502,
+            detail="Не удалось получить состояние обработки.",
+        ) from exc
 
-    state = flow_run.state
-    status = state.name if state else "Pending"
+    status = {
+        "pending": "Pending",
+        "in_progress": "Running",
+        "completed": "Completed",
+        "failed": "Failed",
+        "canceled": "Cancelled",
+    }.get(task["status"], task["status"])
     response = {
         "job_id": job["id"],
-        "flow_run_id": job["flow_run_id"],
+        "task_id": job["task_id"],
         "status": status,
         "created_at": job["created_at"],
     }
-    if status in {"Failed", "Crashed"}:
-        response["error"] = state.message if state else "Обработка завершилась с ошибкой."
+    if status == "Failed":
+        response["error"] = "Обработка завершилась с ошибкой."
     elif status == "Completed":
         report = _load_report(job["id"])
         for result in report.get("results", []):

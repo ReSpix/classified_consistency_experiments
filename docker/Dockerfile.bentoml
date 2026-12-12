@@ -13,7 +13,5 @@ RUN uv pip install --system --break-system-packages --no-cache-dir --group ml
 
 COPY src/app ./src/app
 COPY visual/car_unwrap/base ./visual/car_unwrap/base
-COPY prefect.yaml ./prefect.yaml
-COPY docker/worker_entrypoint.py ./worker_entrypoint.py
 
-CMD ["python", "worker_entrypoint.py"]
+CMD ["bentoml", "serve", "app.ml.parts_detector_service:PartsDetectorService", "--host", "0.0.0.0", "--port", "3000"]

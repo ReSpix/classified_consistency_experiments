@@ -8,17 +8,17 @@ dependencies = []
 
 [tool.uv]
 default-groups = ["notebook"]
-exclude-dependencies = ["torch", "torchvision"]
+exclude-dependencies = ["torch", "torchvision", "opencv-python"]
 
 [dependency-groups]
 shared = [
     "boto3>=1.35.0",
-    "prefect>=3.4.0,<4",
 ]
 web = [
     { include-group = "shared" },
     "beautifulsoup4>=4.15.0",
     "fastapi>=0.115.0",
+    "httpx>=0.28,<1",
     "jinja2>=3.1.0",
     "pillow>=11.0.0",
     "python-multipart>=0.0.20",
@@ -27,6 +27,7 @@ web = [
 ml = [
     { include-group = "shared" },
     "albumentations>=2.0.8",
+    "bentoml>=1.4,<2",
     "huggingface-hub>=2.4.0",
     "matplotlib>=3.11.2",
     "numpy>=2.5.4",
