@@ -3,12 +3,16 @@ name = "classified-consistency"
 version = "0.1.0"
 description = "Image classification and vehicle-parts detection"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = "==3.12.*"
 dependencies = []
 
 [tool.uv]
 default-groups = ["notebook"]
-exclude-dependencies = ["torch", "torchvision", "opencv-python"]
+environments = [
+    "sys_platform == 'win32'",
+    "sys_platform == 'linux'",
+]
+exclude-dependencies = ["opencv-python",]
 
 [dependency-groups]
 shared = [
@@ -28,6 +32,7 @@ ml = [
     { include-group = "shared" },
     "albumentations>=2.0.8",
     "bentoml>=1.4,<2",
+    "detectron2",
     "huggingface-hub>=2.4.0",
     "matplotlib>=3.11.2",
     "numpy>=2.5.4",
@@ -50,18 +55,22 @@ notebook = [
     "tqdm>=4.67.0",
 ]
 
+[[tool.uv.index]]
+name = "pytorch"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch" }
+torchvision = { index = "pytorch" }
+detectron2 = [
+    { url = "https://github.com/PozzettiAndrea/cuda-wheels/releases/download/detectron2-latest/detectron2-0.6%2Bcu128torch2.11-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
+    { url = "https://github.com/PozzettiAndrea/cuda-wheels/releases/download/detectron2-latest/detectron2-0.6%2Bcu128torch2.11-cp312-cp312-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl", marker = "sys_platform == 'linux'" },
+]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/app"]
-
-[tool.uv.sources]
-torch = { index = "pytorch" }
-torchvision = { index = "pytorch" }
-
-[[tool.uv.index]]
-name = "pytorch"
-url = "https://download.pytorch.org/whl/cu128"
-explicit = true
