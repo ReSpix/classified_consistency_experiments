@@ -3,9 +3,10 @@ import json
 import mimetypes
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import bentoml
 import cv2
@@ -54,6 +55,12 @@ def load_detector(model_path: Path) -> YOLO:
     return YOLO(str(model_path))
 
 
+def _load_photo_classifier() -> Callable[[str, bool], tuple[int, str]]:
+    from app.ml.photo_type import classify_image
+
+    return classify_image
+
+
 def list_exterior_images(
     base_path: Path,
     case_index: int,
@@ -91,12 +98,18 @@ def list_exterior_images(
     return case_path, images
 
 
-def filter_exterior_images(images: list[Path]) -> list[Path]:
-    from app.ml.photo_type import classify_image
+def filter_exterior_images(
+    images: list[Path],
+    classifier: Callable[[str, bool], tuple[int, str]] | None = None,
+) -> list[Path]:
+    if classifier is None:
+        from app.ml.photo_type import classify_image
+
+        classifier = classify_image
 
     exterior_images: list[Path] = []
     for image_path in images:
-        label_id, label = classify_image(str(image_path), plot=False)
+        label_id, label = classifier(str(image_path), plot=False)
         if label_id == 0:
             exterior_images.append(image_path)
     if not exterior_images:
@@ -376,6 +389,7 @@ def run_uploaded_parts_detector(
     iou: float = 0.8,
     orientation_confidence: float = 0.4,
     detector: YOLO | None = None,
+    classifier: Callable[[str, bool], tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     project_root = Path(__file__).resolve().parents[3]
     detector_path = Path(model_path)
@@ -389,7 +403,7 @@ def run_uploaded_parts_detector(
             input_prefix,
             work_dir / "input",
         )
-        exterior_images = filter_exterior_images(raw_images)
+        exterior_images = filter_exterior_images(raw_images, classifier)
         model = detector or load_detector(detector_path)
         results = predict_parts(model, exterior_images, confidence, iou)
         orientations = [
@@ -473,7 +487,22 @@ class PartsDetectorService:
         model_path = Path(os.getenv("PARTS_MODEL_PATH", "weights/part_detector_best.pt"))
         if not model_path.is_absolute():
             model_path = project_root / model_path
-        self.detector = load_detector(model_path)
+
+        self._model_executor = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="model-init",
+        )
+        self._detector_future = self._model_executor.submit(
+            load_detector,
+            model_path,
+        )
+        self._classifier_future = self._model_executor.submit(
+            _load_photo_classifier,
+        )
+
+    @bentoml.on_shutdown
+    def shutdown(self) -> None:
+        self._model_executor.shutdown(wait=True)
 
     @bentoml.task(route="/process")
     def process(
@@ -487,6 +516,8 @@ class PartsDetectorService:
         iou: float = 0.8,
         orientation_confidence: float = 0.4,
     ) -> dict[str, Any]:
+        detector = self._detector_future.result()
+        classifier = self._classifier_future.result()
         return run_uploaded_parts_detector(
             job_id=job_id,
             bucket=bucket,
@@ -496,7 +527,8 @@ class PartsDetectorService:
             confidence=confidence,
             iou=iou,
             orientation_confidence=orientation_confidence,
-            detector=self.detector,
+            detector=detector,
+            classifier=classifier,
         )
 
 
