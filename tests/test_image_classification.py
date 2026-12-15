@@ -2,9 +2,18 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import torch
+
 from app.ml import parts_detector
+from app.ml.photo_classifier import (
+    PHOTO_CLASSIFICATION_TEXTS,
+    BatchImageClassificationResult,
+    ImageClassificationResult,
+    classify_image,
+)
 from app.ml.s3 import UploadedImage
 
 
@@ -18,11 +27,23 @@ class UploadedImageClassificationTest(unittest.TestCase):
                 UploadedImage(temp_path / "003.jpg", "s3://bucket/input/003.jpg"),
             ]
             classifier = Mock(
-                side_effect=[
-                    (0, "exterior"),
-                    (1, "interior"),
-                    (2, "engine"),
-                ]
+                return_value=BatchImageClassificationResult(
+                    texts=PHOTO_CLASSIFICATION_TEXTS,
+                    results=[
+                        ImageClassificationResult(
+                            img_uri="s3://bucket/input/001.jpg",
+                            label=0,
+                        ),
+                        ImageClassificationResult(
+                            img_uri="s3://bucket/input/002.jpg",
+                            label=1,
+                        ),
+                        ImageClassificationResult(
+                            img_uri="s3://bucket/input/003.jpg",
+                            label=2,
+                        ),
+                    ],
+                )
             )
             uploaded_json = {}
 
@@ -81,11 +102,17 @@ class UploadedImageClassificationTest(unittest.TestCase):
                     classifier=classifier,
                 )
 
-            self.assertEqual(classifier.call_count, 3)
+            classifier.assert_called_once_with(
+                [
+                    (str(uploaded_images[0].path), uploaded_images[0].uri),
+                    (str(uploaded_images[1].path), uploaded_images[1].uri),
+                    (str(uploaded_images[2].path), uploaded_images[2].uri),
+                ]
+            )
             self.assertEqual(
                 uploaded_json,
                 {
-                    "texts": parts_detector.PHOTO_CLASSIFICATION_TEXTS,
+                    "texts": PHOTO_CLASSIFICATION_TEXTS,
                     "results": [
                         {
                             "img_uri": "s3://bucket/input/001.jpg",
@@ -106,6 +133,54 @@ class UploadedImageClassificationTest(unittest.TestCase):
                 result["classification_key"],
                 "jobs/job/output/classification.json",
             )
+
+    def test_classify_image_processes_all_images_in_one_call(self) -> None:
+        processor = Mock()
+        processor.return_value.to.return_value = {"inputs": "batch"}
+        model = Mock(
+            return_value=SimpleNamespace(
+                logits_per_image=torch.tensor(
+                    [
+                        [0.1, 0.9, 0.2, 0.3, 0.4],
+                        [0.8, 0.1, 0.2, 0.3, 0.4],
+                    ]
+                )
+            )
+        )
+
+        with (
+            patch.object(parts_detector.cv2, "imread", return_value=Mock()),
+            patch.object(parts_detector.cv2, "cvtColor", return_value=Mock()),
+            patch(
+                "app.ml.photo_classifier._load_model",
+                return_value=(processor, model, "cpu"),
+            ),
+        ):
+            result = classify_image(
+                [
+                    ("local/001.jpg", "s3://bucket/input/001.jpg"),
+                    ("local/002.jpg", "s3://bucket/input/002.jpg"),
+                ]
+            )
+
+        processor.assert_called_once()
+        model.assert_called_once_with(inputs="batch")
+        self.assertEqual(
+            result.model_dump(),
+            {
+                "texts": PHOTO_CLASSIFICATION_TEXTS,
+                "results": [
+                    {
+                        "img_uri": "s3://bucket/input/001.jpg",
+                        "label": 1,
+                    },
+                    {
+                        "img_uri": "s3://bucket/input/002.jpg",
+                        "label": 0,
+                    },
+                ],
+            },
+        )
 
 
 if __name__ == "__main__":

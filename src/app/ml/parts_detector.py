@@ -15,9 +15,7 @@ from app.common.storage import s3_client
 from app.ml.orientation import OrientationResult, get_orientation
 from app.ml.parts_detection import load_detector, predict_parts
 from app.ml.photo_classifier import (
-    PHOTO_CLASSIFICATION_TEXTS,
     BatchImageClassificationResult,
-    ImageClassificationResult,
     PhotoClassifier,
     filter_exterior_images,
     load_photo_classifier,
@@ -254,15 +252,8 @@ def run_uploaded_parts_detector(
             work_dir / "input",
         )
         classifier = classifier or load_photo_classifier()
-        classification = BatchImageClassificationResult(
-            texts=list(PHOTO_CLASSIFICATION_TEXTS),
-            results=[
-                ImageClassificationResult(
-                    img_uri=image.uri,
-                    label=classifier(str(image.path), plot=False)[0],
-                )
-                for image in uploaded_images
-            ],
+        classification = classifier(
+            [(str(image.path), image.uri) for image in uploaded_images]
         )
         classification_path = save_classification_report(
             classification,
