@@ -1,16 +1,16 @@
 from dataclasses import dataclass
-from functools import lru_cache
-from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import cv2
 import torch
 from pydantic import BaseModel
 from transformers import AutoModel, AutoProcessor
-from transformers.processing_utils import ProcessorMixin
 from transformers.modeling_utils import PreTrainedModel
+from transformers.processing_utils import ProcessorMixin
 
 from src.app.ml.s3 import ImagePath
+
+# CONFIG
 
 PHOTO_CLASSIFICATION_TEXTS = [
     "A photo of a car exterior showing whole car body",
@@ -24,11 +24,24 @@ PHOTO_CLASSIFICATION_TEXTS = [
 MODEL = "google/siglip2-base-patch16-256"
 
 
+# MODEL INIT
+
+
 @dataclass(frozen=True)
 class ImageClassifierModel:
     preprocessor: ProcessorMixin
     model: PreTrainedModel
     device: str
+
+
+def load_photo_classifier() -> ImageClassifierModel:
+    processor = AutoProcessor.from_pretrained(MODEL)
+    model = AutoModel.from_pretrained(MODEL)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    return ImageClassifierModel(processor, model.to(device).eval(), device)
+
+
+# SCHEMAS
 
 
 class ImageClassificationResult(BaseModel):
@@ -41,11 +54,7 @@ class BatchImageClassificationResult(BaseModel):
     results: list[ImageClassificationResult]
 
 
-def load_photo_classifier() -> ImageClassifierModel:
-    processor = AutoProcessor.from_pretrained(MODEL)
-    model = AutoModel.from_pretrained(MODEL)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    return ImageClassifierModel(processor, model.to(device).eval(), device)
+# CLASSIFICATION
 
 
 def classify_image(
