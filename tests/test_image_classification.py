@@ -14,7 +14,7 @@ from app.ml.photo_classifier import (
     ImageClassificationResult,
     classify_image,
 )
-from app.ml.s3 import UploadedImage
+from app.ml.s3 import ImagePath
 
 
 class UploadedImageClassificationTest(unittest.TestCase):
@@ -22,9 +22,9 @@ class UploadedImageClassificationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             uploaded_images = [
-                UploadedImage(temp_path / "001.jpg", "s3://bucket/input/001.jpg"),
-                UploadedImage(temp_path / "002.jpg", "s3://bucket/input/002.jpg"),
-                UploadedImage(temp_path / "003.jpg", "s3://bucket/input/003.jpg"),
+                ImagePath(temp_path / "001.jpg", "s3://bucket/input/001.jpg"),
+                ImagePath(temp_path / "002.jpg", "s3://bucket/input/002.jpg"),
+                ImagePath(temp_path / "003.jpg", "s3://bucket/input/003.jpg"),
             ]
             classifier = Mock(
                 return_value=BatchImageClassificationResult(

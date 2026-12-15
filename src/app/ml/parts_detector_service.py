@@ -7,9 +7,9 @@ import bentoml
 
 from app.ml.parts_detector import (
     load_detector,
-    load_photo_classifier,
     run_uploaded_parts_detector,
 )
+from app.ml.photo_classifier import load_photo_classifier
 
 
 @bentoml.service(

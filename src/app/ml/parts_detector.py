@@ -16,13 +16,11 @@ from app.ml.orientation import OrientationResult, get_orientation
 from app.ml.parts_detection import load_detector, predict_parts
 from app.ml.photo_classifier import (
     BatchImageClassificationResult,
-    PhotoClassifier,
-    filter_exterior_images,
-    load_photo_classifier,
+    ImageClassifierModel,
+    classify_image,
 )
 from app.ml.s3 import (
-    download_uploaded_images,
-    download_uploaded_images_with_uris,
+    download_images,
     upload_file,
     upload_output_files,
 )
@@ -77,9 +75,13 @@ def save_detection_report(
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     coverage_base_dir = (
-        coverage_base_dir
-        or Path(__file__).resolve().parents[3] / "visual" / "car_unwrap" / "base"
-    ).expanduser().resolve()
+        (
+            coverage_base_dir
+            or Path(__file__).resolve().parents[3] / "visual" / "car_unwrap" / "base"
+        )
+        .expanduser()
+        .resolve()
+    )
 
     detections: list[dict[str, Any]] = []
     for index, (image_path, yolo_result, orientation) in enumerate(
@@ -131,8 +133,7 @@ def save_detection_report(
         for axis in axes:
             axis.axis("off")
         fig.suptitle(
-            f"{image_path.name} | "
-            f"front={orientation.front} | right={orientation.right}"
+            f"{image_path.name} | front={orientation.front} | right={orientation.right}"
         )
         fig.tight_layout()
         report_image_path = output_dir / f"{stem}_report.jpg"
@@ -232,12 +233,12 @@ def run_uploaded_parts_detector(
     bucket: str,
     input_prefix: str,
     output_prefix: str,
+    detector: YOLO,
+    classifier: ImageClassifierModel,
     model_path: str = "weights/part_detector_best.pt",
     confidence: float = 0.55,
     iou: float = 0.8,
     orientation_confidence: float = 0.4,
-    detector: YOLO | None = None,
-    classifier: PhotoClassifier | None = None,
 ) -> dict[str, Any]:
     project_root = Path(__file__).resolve().parents[3]
     detector_path = Path(model_path)
@@ -246,15 +247,12 @@ def run_uploaded_parts_detector(
 
     with tempfile.TemporaryDirectory(prefix=f"parts-{job_id}-") as temp_dir:
         work_dir = Path(temp_dir)
-        uploaded_images = download_uploaded_images_with_uris(
+        uploaded_images = download_images(
             bucket,
             input_prefix,
             work_dir / "input",
         )
-        classifier = classifier or load_photo_classifier()
-        classification = classifier(
-            [(str(image.path), image.uri) for image in uploaded_images]
-        )
+        classification = classify_image(uploaded_images, classifier)
         classification_path = save_classification_report(
             classification,
             work_dir / "output",
@@ -294,53 +292,4 @@ def run_uploaded_parts_detector(
         "report_key": f"{output_prefix.rstrip('/')}/{report_path.name}",
         "classification_key": classification_key,
         "output_keys": object_keys,
-    }
-
-
-def run_parts_detector(
-    base_path: str = "data/damage_data/damaged_data",
-    case_index: int = 0,
-    case_name: str | None = None,
-    model_path: str = "weights/part_detector_best.pt",
-    output_dir: str = "output/parts_detector",
-    confidence: float = 0.55,
-    iou: float = 0.8,
-    orientation_confidence: float = 0.4,
-) -> dict[str, str]:
-    project_root = Path(__file__).resolve().parents[3]
-
-    base_path_value = Path(base_path)
-    if not base_path_value.is_absolute():
-        base_path_value = project_root / base_path_value
-
-    model_path_value = Path(model_path)
-    if not model_path_value.is_absolute():
-        model_path_value = project_root / model_path_value
-
-    output_dir_value = Path(output_dir)
-    if not output_dir_value.is_absolute():
-        output_dir_value = project_root / output_dir_value
-
-    case_path, raw_images = list_exterior_images(
-        base_path_value,
-        case_index,
-        case_name,
-    )
-    exterior_images = filter_exterior_images(raw_images)
-    model = load_detector(model_path_value)
-    results = predict_parts(model, exterior_images, confidence, iou)
-    orientations = [
-        get_orientation(result, orientation_confidence) for result in results
-    ]
-    report_path, saved_output_dir = save_detection_report(
-        case_path,
-        exterior_images,
-        results,
-        orientations,
-        output_dir_value,
-    )
-
-    return {
-        "report": str(report_path),
-        "output_dir": str(saved_output_dir),
     }
