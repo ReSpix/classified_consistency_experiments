@@ -11,14 +11,23 @@ import numpy as np
 from PIL import Image
 from ultralytics import YOLO
 
+from app.common.storage import s3_client
 from app.ml.orientation import OrientationResult, get_orientation
 from app.ml.parts_detection import load_detector, predict_parts
 from app.ml.photo_classifier import (
+    PHOTO_CLASSIFICATION_TEXTS,
+    BatchImageClassificationResult,
+    ImageClassificationResult,
     PhotoClassifier,
     filter_exterior_images,
     load_photo_classifier,
 )
-from app.ml.s3 import download_uploaded_images, upload_output_files
+from app.ml.s3 import (
+    download_uploaded_images,
+    download_uploaded_images_with_uris,
+    upload_file,
+    upload_output_files,
+)
 
 
 def list_exterior_images(
@@ -168,6 +177,20 @@ def save_detection_report(
     return report_path, output_dir
 
 
+def save_classification_report(
+    result: BatchImageClassificationResult,
+    output_dir: Path,
+) -> Path:
+    output_dir = output_dir.expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report_path = output_dir / "classification.json"
+    report_path.write_text(
+        result.model_dump_json(indent=2),
+        encoding="utf-8",
+    )
+    return report_path
+
+
 def _save_coverage_image(
     yolo_result: Any,
     orientation: OrientationResult,
@@ -225,12 +248,41 @@ def run_uploaded_parts_detector(
 
     with tempfile.TemporaryDirectory(prefix=f"parts-{job_id}-") as temp_dir:
         work_dir = Path(temp_dir)
-        raw_images = download_uploaded_images(
+        uploaded_images = download_uploaded_images_with_uris(
             bucket,
             input_prefix,
             work_dir / "input",
         )
-        exterior_images = filter_exterior_images(raw_images, classifier)
+        classifier = classifier or load_photo_classifier()
+        classification = BatchImageClassificationResult(
+            texts=list(PHOTO_CLASSIFICATION_TEXTS),
+            results=[
+                ImageClassificationResult(
+                    img_uri=image.uri,
+                    label=classifier(str(image.path), plot=False)[0],
+                )
+                for image in uploaded_images
+            ],
+        )
+        classification_path = save_classification_report(
+            classification,
+            work_dir / "output",
+        )
+        classification_key = upload_file(
+            s3_client(),
+            bucket,
+            output_prefix,
+            classification_path,
+        )
+        classification_path.unlink()
+        exterior_images = [
+            image.path
+            for image, result in zip(uploaded_images, classification.results)
+            if result.label == 0
+        ]
+        if not exterior_images:
+            raise ValueError("Photo-type classifier found no exterior car images")
+
         model = detector or load_detector(detector_path)
         results = predict_parts(model, exterior_images, confidence, iou)
         orientations = [
@@ -249,6 +301,7 @@ def run_uploaded_parts_detector(
     return {
         "job_id": job_id,
         "report_key": f"{output_prefix.rstrip('/')}/{report_path.name}",
+        "classification_key": classification_key,
         "output_keys": object_keys,
     }
 

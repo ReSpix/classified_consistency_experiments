@@ -1,7 +1,15 @@
 import mimetypes
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.common.storage import s3_client
+
+
+@dataclass(frozen=True)
+class UploadedImage:
+    path: Path
+    uri: str
 
 
 def download_uploaded_images(
@@ -9,6 +17,21 @@ def download_uploaded_images(
     input_prefix: str,
     destination: Path,
 ) -> list[Path]:
+    return [
+        image.path
+        for image in download_uploaded_images_with_uris(
+            bucket,
+            input_prefix,
+            destination,
+        )
+    ]
+
+
+def download_uploaded_images_with_uris(
+    bucket: str,
+    input_prefix: str,
+    destination: Path,
+) -> list[UploadedImage]:
     destination.mkdir(parents=True, exist_ok=True)
     client = s3_client()
     paginator = client.get_paginator("list_objects_v2")
@@ -22,12 +45,12 @@ def download_uploaded_images(
     if not keys:
         raise ValueError(f"No supported images found under s3://{bucket}/{input_prefix}")
 
-    image_paths: list[Path] = []
+    images: list[UploadedImage] = []
     for index, key in enumerate(keys, start=1):
         image_path = destination / f"{index:03d}_{Path(key).name}"
         client.download_file(bucket, key, str(image_path))
-        image_paths.append(image_path)
-    return image_paths
+        images.append(UploadedImage(image_path, f"s3://{bucket}/{key}"))
+    return images
 
 
 def upload_output_files(
@@ -40,13 +63,22 @@ def upload_output_files(
     for path in sorted(output_dir.iterdir()):
         if not path.is_file():
             continue
-        key = f"{output_prefix.rstrip('/')}/{path.name}"
-        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        client.upload_file(
-            str(path),
-            bucket,
-            key,
-            ExtraArgs={"ContentType": content_type},
-        )
-        object_keys.append(key)
+        object_keys.append(upload_file(client, bucket, output_prefix, path))
     return object_keys
+
+
+def upload_file(
+    client: Any,
+    bucket: str,
+    output_prefix: str,
+    path: Path,
+) -> str:
+    key = f"{output_prefix.rstrip('/')}/{path.name}"
+    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    client.upload_file(
+        str(path),
+        bucket,
+        key,
+        ExtraArgs={"ContentType": content_type},
+    )
+    return key

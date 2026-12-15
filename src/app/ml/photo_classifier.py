@@ -6,11 +6,31 @@ import cv2
 import numpy as np
 import torch
 from matplotlib import pyplot as plt
+from pydantic import BaseModel
+
+
+PHOTO_CLASSIFICATION_TEXTS = [
+    "A photo of a car exterior showing whole car body",
+    "A photo of a car interior",
+    "A photo of a car engine",
+    "A document containing text",
+    "A photo of an unrelated object",
+]
 
 
 PhotoClassifier = Callable[[str, bool], tuple[int, str]]
 
 MODEL = "google/siglip2-base-patch16-256"
+
+
+class ImageClassificationResult(BaseModel):
+    img_uri: str
+    label: int
+
+
+class BatchImageClassificationResult(BaseModel):
+    texts: list[str]
+    results: list[ImageClassificationResult]
 
 
 @lru_cache(maxsize=1)
@@ -33,17 +53,9 @@ def classify_image(image_path: str, plot: bool = True) -> tuple[int, str]:
         raise ValueError(f"Image {image_path!s} not found")
 
     image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    texts = [
-        "A photo of a car exterior showing whole car body",
-        "A photo of a car interior",
-        "A photo of a car engine",
-        "A document containing text",
-        "A photo of an unrelated object",
-    ]
-
     processor, model, device = _load_model()
     inputs = processor(
-        text=texts,
+        text=PHOTO_CLASSIFICATION_TEXTS,
         images=image,
         padding="max_length",
         return_tensors="pt",
@@ -57,12 +69,12 @@ def classify_image(image_path: str, plot: bool = True) -> tuple[int, str]:
 
     if plot:
         logits_result = sorted(
-            zip(texts, scores.tolist()),
+            zip(PHOTO_CLASSIFICATION_TEXTS, scores.tolist()),
             key=lambda item: item[1],
             reverse=True,
         )
         probs_result = sorted(
-            zip(texts, probs.tolist()),
+            zip(PHOTO_CLASSIFICATION_TEXTS, probs.tolist()),
             key=lambda item: item[1],
             reverse=True,
         )
@@ -89,8 +101,8 @@ def classify_image(image_path: str, plot: bool = True) -> tuple[int, str]:
         plt.tight_layout()
         plt.show()
 
-    label_id = int(np.argmax(probs.cpu().numpy()))
-    return label_id, texts[label_id]
+    label_id = int(scores.argmax().item())
+    return label_id, PHOTO_CLASSIFICATION_TEXTS[label_id]
 
 
 def filter_exterior_images(

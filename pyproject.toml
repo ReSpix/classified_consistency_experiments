@@ -38,6 +38,7 @@ ml = [
     "numpy>=2.5.4",
     "onnxruntime>=1.32.0",
     "opencv-python-headless>=5.0.0.93",
+    "pydantic>=2.0",
     "timm>=1.0.31",
     "transformers>=5.26.0",
     "ultralytics>=8.4.212",
