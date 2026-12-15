@@ -64,6 +64,7 @@ services:
       dockerfile: docker/Dockerfile.bentoml
     environment:
       BENTOML_HOME: /data/bentoml
+      HF_HOME: /data/huggingface
       S3_ENDPOINT_URL: http://rustfs:9000
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-parts-app}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-parts-app-local-password}
@@ -76,6 +77,7 @@ services:
     volumes:
       - ${WEIGHTS_DIR:-./weights}:/models:ro
       - bentoml_data:/data/bentoml
+      - huggingface_cache:/data/huggingface
     healthcheck:
       test:
         - CMD
@@ -91,4 +93,5 @@ services:
 volumes:
   rustfs_data:
   bentoml_data:
+  huggingface_cache:
   webapp_data:

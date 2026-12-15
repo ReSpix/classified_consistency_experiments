@@ -1,0 +1,52 @@
+import mimetypes
+from pathlib import Path
+
+from app.common.storage import s3_client
+
+
+def download_uploaded_images(
+    bucket: str,
+    input_prefix: str,
+    destination: Path,
+) -> list[Path]:
+    destination.mkdir(parents=True, exist_ok=True)
+    client = s3_client()
+    paginator = client.get_paginator("list_objects_v2")
+    keys = sorted(
+        item["Key"]
+        for page in paginator.paginate(Bucket=bucket, Prefix=input_prefix)
+        for item in page.get("Contents", [])
+        if Path(item["Key"]).suffix.lower()
+        in {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+    )
+    if not keys:
+        raise ValueError(f"No supported images found under s3://{bucket}/{input_prefix}")
+
+    image_paths: list[Path] = []
+    for index, key in enumerate(keys, start=1):
+        image_path = destination / f"{index:03d}_{Path(key).name}"
+        client.download_file(bucket, key, str(image_path))
+        image_paths.append(image_path)
+    return image_paths
+
+
+def upload_output_files(
+    bucket: str,
+    output_prefix: str,
+    output_dir: Path,
+) -> list[str]:
+    client = s3_client()
+    object_keys: list[str] = []
+    for path in sorted(output_dir.iterdir()):
+        if not path.is_file():
+            continue
+        key = f"{output_prefix.rstrip('/')}/{path.name}"
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        client.upload_file(
+            str(path),
+            bucket,
+            key,
+            ExtraArgs={"ContentType": content_type},
+        )
+        object_keys.append(key)
+    return object_keys
